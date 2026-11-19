@@ -42,8 +42,9 @@ service AutoshardingService {
   // streams with an error.)
   //
   // The client should keep this stream open at all times and reopen the stream
-  // after it closes, with backoff if the stream closed without delivering any
-  // data.
+  // after it closes (for example, the server may periodically close streams
+  // with OK to rebalance connections), with backoff if the stream closed
+  // without delivering any data.
   rpc WatchShardingAssignment(stream WatchShardingAssignmentRequest)
       returns (stream WatchShardingAssignmentResponse);
 }
@@ -69,11 +70,18 @@ message WatchShardingAssignmentRequest {
   // The client's acknowledgment of the last received assignment.
   //
   // The client MUST respond with this message to every received
-  // `AssignmentMetadata` message from the server.
+  // `AssignmentMetadata` message from the server. An implementation of the
+  // Autosharding service may wait for this acknowledgment before sending a
+  // subsequent assignment, and may terminate the stream with an error if the
+  // client does not send `AssignmentAck` within a server-defined timeout.
   AssignmentAck assignment_ack = 3 [(google.api.field_behavior) = OPTIONAL];
 }
 
 // In each instance of this message, the server will set exactly one field.
+//
+// An implementation of the Autosharding service may terminate the stream with
+// an error if the client does not read a response message within a
+// server-defined timeout.
 message WatchShardingAssignmentResponse {
   // Configuration dictating how the client should aggregate and send load
   // reports.
@@ -94,6 +102,15 @@ message WatchShardingAssignmentResponse {
   // trailer indicating that the server has finished delivering all chunks for
   // that assignment.
   AssignmentMetadata metadata = 3;
+
+  // Indicates that the server currently does not have a new assignment to send
+  // to the client.
+  //
+  // Sent at most once per stream, immediately after `InitialClientConfig`, when
+  // either the server has no cached assignment yet or the client is already
+  // up-to-date given `InitialClientConfig.latest_generation`. Clients MUST NOT
+  // respond to this message.
+  NoAssignmentUpdate no_assignment_update = 4;
 }
 
 // Initial client-side configuration necessary to set up the stream.
@@ -274,6 +291,15 @@ message AssignmentMetadata {
   // The assignment's unique and monotonically-increasing version number.
   // Only positive values are allowed.
   int64 generation = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Indicates that the server currently does not have a new assignment to send
+// to the client.
+message NoAssignmentUpdate {
+  // The latest assignment generation currently cached by the server, or 0 if
+  // the server does not have a cached assignment yet. Always less than or equal
+  // to `InitialClientConfig.latest_generation`.
+  int64 current_generation = 1;
 }
 
 // A portion of an assignment of slices to endpoints. The individual fields'
